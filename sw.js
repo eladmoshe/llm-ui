@@ -20,7 +20,7 @@ const SHELL_URLS = new Set(SHELL_ASSETS.map((path) => new URL(path, self.registr
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(SHELL_ASSETS.map((path) => new Request(path, { cache: 'reload' })))
+      cache.addAll(Array.from(SHELL_URLS, (url) => new Request(url, { cache: 'reload' })))
     )
   );
   // Activate immediately instead of waiting for old tabs to close
@@ -50,17 +50,23 @@ self.addEventListener('fetch', (event) => {
   }
 
   // App shell: network-first, fallback only to this version's cache.
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      try {
-        const response = await fetch(request);
-        if (response.ok) {
-          event.waitUntil(cache.put(shellUrl.href, response.clone()).catch(() => {}));
-        }
-        return response;
-      } catch {
-        return (await cache.match(shellUrl.href)) || Response.error();
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(request);
+      if (response.ok && response.type === 'basic' && !response.redirected && request.url === shellUrl.href) {
+        const copy = response.clone();
+        event.waitUntil(
+          caches.open(CACHE_NAME).then((cache) => cache.put(shellUrl.href, copy)).catch(() => {})
+        );
       }
-    })
-  );
+      return response;
+    } catch {
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        return (await cache.match(shellUrl.href)) || Response.error();
+      } catch {
+        return Response.error();
+      }
+    }
+  })());
 });
