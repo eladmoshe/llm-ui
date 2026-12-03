@@ -4,7 +4,7 @@
  * API calls are always forwarded to the network (never cached).
  */
 
-const CACHE_NAME = 'llm-ui-v1';
+const CACHE_NAME = 'llm-ui-v2';
 
 const SHELL_ASSETS = [
   './',
@@ -18,7 +18,9 @@ const SHELL_ASSETS = [
 /* ── Install: pre-cache app shell ──────────────────────────── */
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(SHELL_ASSETS.map((path) => new Request(path, { cache: 'reload' })))
+    )
   );
   // Activate immediately instead of waiting for old tabs to close
   self.skipWaiting();
@@ -27,16 +29,8 @@ self.addEventListener('install', (event) => {
 /* ── Activate: clean old caches ────────────────────────────── */
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
-      )
-    )
+    caches.delete('llm-ui-v1').then(() => self.clients.claim())
   );
-  // Start controlling all open clients immediately
-  self.clients.claim();
 });
 
 /* ── Fetch: network-first with cache fallback ──────────────── */
