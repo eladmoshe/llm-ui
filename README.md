@@ -40,7 +40,7 @@ The test opens a temporary Chrome profile and intercepts provider requests.
 
 ## Security note
 
-The API key stays in the open tab and is sent to the provider over HTTPS. Reloading or closing the tab clears it. After upgrading, open or reload the app once to remove any key previously saved by this app. If you reused a persistent key on a shared device, rotate it with your provider.
+The API key stays in the open tab and is sent to the provider over HTTPS. Reloading or closing the tab clears it. If you used an older version, close any old tabs and reload online until Settings shows **Apply API key**. The updated app removes the old saved key when it opens. If you reused a persistent key on a shared device, rotate it with your provider.
 
 Model preferences and the last 20 chats still use browser local storage. Clear chat history before leaving a shared device.
 

@@ -15,13 +15,40 @@ const assets = new Map([
     .map((name) => ['/icons/' + name, ['icons/' + name, 'image/png']]),
 ]);
 
-test('migrates a stored API key and uses a new key only in the current tab', async (t) => {
+const legacyShell = '<title>Legacy shell</title>';
+const legacyWorker = `
+  self.addEventListener('install', (event) => {
+    event.waitUntil(caches.open('llm-ui-v1').then((cache) => cache.add('/')));
+    self.skipWaiting();
+  });
+  self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+  self.addEventListener('fetch', (event) => {
+    if (event.request.mode === 'navigate') {
+      event.respondWith(fetch(event.request).catch(() => caches.match(event.request)));
+    }
+  });
+`;
+
+test('migrates a stored API key and uses a new key only in the current tab', { timeout: 15000 }, async (t) => {
+  let servingLegacy = true;
   const server = createServer(async (request, response) => {
+    const location = new URL(request.url, 'http://127.0.0.1').pathname;
     if (request.url === '/seed') {
       response.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>Test setup</title>');
       return;
     }
-    const asset = assets.get(new URL(request.url, 'http://127.0.0.1').pathname);
+    if (servingLegacy && location === '/sw.js') {
+      response.writeHead(200, { 'Content-Type': 'application/javascript' }).end(legacyWorker);
+      return;
+    }
+    if (servingLegacy && location === '/') {
+      response.writeHead(200, {
+        'Content-Type': 'text/html',
+        'Cache-Control': 'max-age=600',
+      }).end(legacyShell);
+      return;
+    }
+    const asset = assets.get(location);
     if (!asset) {
       response.writeHead(404).end();
       return;
@@ -44,24 +71,9 @@ test('migrates a stored API key and uses a new key only in the current tab', asy
     chromiumSandbox: true,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   const authorizations = [];
-  await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin === origin) {
-      await route.continue();
-      return;
-    }
-    if (url.origin === 'https://api.x.ai') {
-      authorizations.push(route.request().headers().authorization);
-      await route.fulfill({
-        json: { data: [{ id: 'grok-3' }, { id: 'grok-2-1212' }] },
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      });
-      return;
-    }
-    await route.abort();
-  });
 
   const settingsKey = 'llm-ui.settings.v1';
   const preferences = {
@@ -74,9 +86,41 @@ test('migrates a stored API key and uses a new key only in the current tab', asy
   await page.goto(origin + '/seed');
   await page.evaluate(async ([key, preferences]) => {
     localStorage.setItem(key, JSON.stringify({ ...preferences, apiKey: 'synthetic-old-key' }));
-    await caches.open('llm-ui-v1');
-    await caches.open('unrelated-site-cache');
+    localStorage.setItem('sibling-settings', 'keep');
+    const siblingCache = await caches.open('unrelated-site-cache');
+    await siblingCache.put('/sibling/', new Response('sibling page'));
+    await navigator.serviceWorker.register('/sw.js');
   }, [settingsKey, preferences]);
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  assert.equal(await page.evaluate(async () => (await caches.match('/')).text()), legacyShell);
+  servingLegacy = false;
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const legacyWorker = registration.active;
+    await registration.update();
+    const nextWorker = registration.installing || registration.waiting || registration.active;
+    if (!nextWorker || nextWorker === legacyWorker) throw new Error('No updated service worker');
+    await new Promise((resolve, reject) => {
+      function checkState() {
+        if (nextWorker.state === 'activated') resolve();
+        if (nextWorker.state === 'redundant') reject(new Error('Service worker update failed'));
+      }
+      nextWorker.addEventListener('statechange', checkState);
+      checkState();
+    });
+  });
+  assert.equal(await page.evaluate(() => caches.has('llm-ui-v1')), false);
+  const cachedShell = await page.evaluate(async () => (await caches.match('/')).text());
+  assert.match(cachedShell, /Apply API key/);
+
+  await context.route('https://api.x.ai/**', async (route) => {
+    authorizations.push(route.request().headers().authorization);
+    await route.fulfill({
+      json: { data: [{ id: 'grok-3' }, { id: 'grok-2-1212' }] },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  });
+  await context.route('https://fonts.*/**', (route) => route.abort());
 
   await page.goto(origin);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -88,17 +132,26 @@ test('migrates a stored API key and uses a new key only in the current tab', asy
     'llm-ui-v2',
     'unrelated-site-cache',
   ]);
+  assert.equal(await page.evaluate(async () => (await caches.match('/sibling/')).text()), 'sibling page');
 
   await page.getByLabel('API Key', { exact: true }).fill('synthetic-tab-key');
   await page.getByRole('button', { name: 'Apply API key' }).click();
   await page.locator('#settingsPanel').waitFor({ state: 'hidden' });
   assert.deepEqual(authorizations, ['Bearer synthetic-tab-key']);
-  assert.deepEqual(await loadSettings(), preferences);
-  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('#modelToggleList').getByText('grok-2-1212', { exact: true }).click();
+  const updatedPreferences = { ...preferences, disabledModels: [] };
+  assert.deepEqual(await loadSettings(), updatedPreferences);
+  assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage))), {
+    [settingsKey]: JSON.stringify(updatedPreferences),
+    'sibling-settings': 'keep',
+  });
+  assert.deepEqual(await page.evaluate(() => Object.entries(sessionStorage)), []);
 
+  await context.setOffline(true);
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   assert.equal(await page.getByLabel('API Key', { exact: true }).inputValue(), '');
   assert.deepEqual(authorizations, ['Bearer synthetic-tab-key']);
-  assert.deepEqual(await loadSettings(), preferences);
+  assert.deepEqual(await loadSettings(), updatedPreferences);
 });

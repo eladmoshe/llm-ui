@@ -29,7 +29,11 @@ self.addEventListener('install', (event) => {
 /* ── Activate: clean old caches ────────────────────────────── */
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.delete('llm-ui-v1').then(() => self.clients.claim())
+    caches.keys().then((keys) => Promise.all(
+      keys
+        .filter((key) => /^llm-ui-v\d+$/.test(key) && key !== CACHE_NAME)
+        .map((key) => caches.delete(key))
+    )).then(() => self.clients.claim())
   );
 });
 
@@ -42,34 +46,23 @@ self.addEventListener('fetch', (event) => {
     request.method !== 'GET' ||
     request.url.includes('/v1/') ||
     request.url.includes('/api/') ||
-    !request.url.startsWith(self.location.origin)
+    !request.url.startsWith(self.registration.scope)
   ) {
     return; // let the browser handle it normally
   }
 
-  // For fonts & external CDN assets, use cache-first
-  if (request.url.includes('fonts.googleapis.com') || request.url.includes('fonts.gstatic.com')) {
-    event.respondWith(
-      caches.match(request).then((cached) =>
-        cached || fetch(request).then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          return response;
-        })
-      )
-    );
-    return;
-  }
-
-  // App shell: network-first, fallback to cache
+  // App shell: network-first, fallback only to this version's cache.
   event.respondWith(
-    fetch(request)
-      .then((response) => {
-        // Cache a fresh copy
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+    caches.open(CACHE_NAME).then(async (cache) => {
+      try {
+        const response = await fetch(request);
+        if (response.ok) {
+          void cache.put(request, response.clone()).catch(() => {});
+        }
         return response;
-      })
-      .catch(() => caches.match(request))
+      } catch {
+        return cache.match(request);
+      }
+    })
   );
 });

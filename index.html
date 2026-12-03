@@ -1483,7 +1483,7 @@
         if (Array.isArray(parsed.disabledModels)) {
           state.disabledModels = new Set(parsed.disabledModels);
         }
-        if (Object.hasOwn(parsed, "apiKey")) {
+        if (Object.prototype.hasOwnProperty.call(parsed, "apiKey")) {
           localStorage.removeItem(STORAGE_KEY);
           saveSettings();
         }
