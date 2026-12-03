@@ -1147,7 +1147,7 @@
               <input id="apiKeyInput" type="password" placeholder="Paste API key" autocomplete="off">
               <button id="toggleKeyVisibility" type="button" class="btn">Show</button>
             </div>
-            <p class="help">Stored in localStorage. Avoid shared or public devices.</p>
+            <p class="help">The key stays in this tab until you reload or close it.</p>
           </div>
 
           <div class="field">
@@ -1168,7 +1168,7 @@
         <div id="modelToggleList" class="model-toggle-list"></div>
 
         <div class="sheet-footer">
-          <button id="saveKeyButton" type="button" class="btn primary">Save</button>
+          <button id="saveKeyButton" type="button" class="btn primary">Apply API key</button>
         </div>
       </div>
     </div>
@@ -1462,7 +1462,6 @@
     function saveSettings() {
       safeLocalStorageSet(STORAGE_KEY, JSON.stringify({
         providerId: state.providerId,
-        apiKey: state.apiKey,
         model: state.model,
         disabledModels: [...state.disabledModels]
       }));
@@ -1478,14 +1477,15 @@
         if (parsed.providerId && PROVIDERS[parsed.providerId]) {
           state.providerId = parsed.providerId;
         }
-        if (typeof parsed.apiKey === "string") {
-          state.apiKey = parsed.apiKey;
-        }
         if (typeof parsed.model === "string") {
           state.model = parsed.model;
         }
         if (Array.isArray(parsed.disabledModels)) {
           state.disabledModels = new Set(parsed.disabledModels);
+        }
+        if (Object.prototype.hasOwnProperty.call(parsed, "apiKey")) {
+          localStorage.removeItem(STORAGE_KEY);
+          saveSettings();
         }
       } catch {
         // Ignore invalid JSON and fall back to defaults.
@@ -2210,17 +2210,16 @@
         els.toggleKeyVisibility.textContent = makeVisible ? "Hide" : "Show";
       });
 
-      /* Save key */
+      /* Apply key to this tab */
       els.saveKeyButton.addEventListener("click", async () => {
         state.apiKey = els.apiKeyInput.value.trim();
-        saveSettings();
         if (!state.apiKey) {
           showNotice("Cleared API key.");
           await loadModels();
           closeSettings();
           return;
         }
-        showNotice("API key saved.");
+        showNotice("API key applied to this tab.");
         await loadModels({ forceRefreshMessage: true });
         closeSettings();
       });

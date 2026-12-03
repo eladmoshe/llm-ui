@@ -16,10 +16,21 @@ Single-file chat interface (`index.html`) designed to run on GitHub Pages.
 Open `index.html` directly, or serve it:
 
 ```bash
-python3 -m http.server 8000
+python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
 Then browse to `http://localhost:8000`.
+
+## Test
+
+With Google Chrome installed, run:
+
+```bash
+npm install --no-save --no-package-lock playwright
+node --test tests/credentials.test.cjs
+```
+
+The test opens a temporary Chrome profile and intercepts provider requests.
 
 ## Deploy to GitHub Pages
 
@@ -29,7 +40,9 @@ Then browse to `http://localhost:8000`.
 
 ## Security note
 
-The API key is stored in browser `localStorage`. This is convenient for static hosting but not suitable for shared devices.
+The API key stays in the open tab and is sent to the provider over HTTPS. Reloading or closing the tab clears it. If you used an older version, close any old tabs and reload online until Settings shows **Apply API key**. The updated app removes the old saved key when it opens. If you reused a persistent key on a shared device, rotate it with your provider.
+
+Model preferences and the last 20 chats still use browser local storage. Clear chat history before leaving a shared device.
 
 ## Extending providers
 
