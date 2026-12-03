@@ -37,6 +37,10 @@ test('migrates a stored API key and uses a new key only in the current tab', { t
       response.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>Test setup</title>');
       return;
     }
+    if (location === '/sibling/') {
+      response.writeHead(200, { 'Content-Type': 'text/plain' }).end('live sibling page');
+      return;
+    }
     if (servingLegacy && location === '/sw.js') {
       response.writeHead(200, { 'Content-Type': 'application/javascript' }).end(legacyWorker);
       return;
@@ -133,6 +137,11 @@ test('migrates a stored API key and uses a new key only in the current tab', { t
     'unrelated-site-cache',
   ]);
   assert.equal(await page.evaluate(async () => (await caches.match('/sibling/')).text()), 'sibling page');
+  assert.equal(await page.evaluate(async () => (await fetch('/sibling/')).text()), 'live sibling page');
+  assert.equal(await page.evaluate(async () => {
+    const shellCache = await caches.open('llm-ui-v2');
+    return Boolean(await shellCache.match('/sibling/'));
+  }), false);
 
   await page.getByLabel('API Key', { exact: true }).fill('synthetic-tab-key');
   await page.getByRole('button', { name: 'Apply API key' }).click();
@@ -149,7 +158,7 @@ test('migrates a stored API key and uses a new key only in the current tab', { t
   assert.deepEqual(await page.evaluate(() => Object.entries(sessionStorage)), []);
 
   await context.setOffline(true);
-  await page.reload();
+  await page.goto(origin + '/?offline=1');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   assert.equal(await page.getByLabel('API Key', { exact: true }).inputValue(), '');
   assert.deepEqual(authorizations, ['Bearer synthetic-tab-key']);

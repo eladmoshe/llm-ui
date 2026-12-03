@@ -14,6 +14,7 @@ const SHELL_ASSETS = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
 ];
+const SHELL_URLS = new Set(SHELL_ASSETS.map((path) => new URL(path, self.registration.scope).href));
 
 /* ── Install: pre-cache app shell ──────────────────────────── */
 self.addEventListener('install', (event) => {
@@ -40,15 +41,12 @@ self.addEventListener('activate', (event) => {
 /* ── Fetch: network-first with cache fallback ──────────────── */
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  const shellUrl = new URL(request.url);
+  if (request.mode === 'navigate') shellUrl.search = '';
 
-  // Never cache API calls or external requests
-  if (
-    request.method !== 'GET' ||
-    request.url.includes('/v1/') ||
-    request.url.includes('/api/') ||
-    !request.url.startsWith(self.registration.scope)
-  ) {
-    return; // let the browser handle it normally
+  // Leave API calls and all resources outside the app shell to the browser.
+  if (request.method !== 'GET' || !SHELL_URLS.has(shellUrl.href)) {
+    return;
   }
 
   // App shell: network-first, fallback only to this version's cache.
@@ -57,11 +55,11 @@ self.addEventListener('fetch', (event) => {
       try {
         const response = await fetch(request);
         if (response.ok) {
-          void cache.put(request, response.clone()).catch(() => {});
+          event.waitUntil(cache.put(shellUrl.href, response.clone()).catch(() => {}));
         }
         return response;
       } catch {
-        return cache.match(request);
+        return (await cache.match(shellUrl.href)) || Response.error();
       }
     })
   );
