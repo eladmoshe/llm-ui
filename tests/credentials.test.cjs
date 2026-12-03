@@ -30,8 +30,12 @@ const legacyWorker = `
 `;
 const simulateCacheFailure = `
   self.addEventListener('message', (event) => {
-    if (event.data === 'fail-test-cache') {
-      caches.open = () => Promise.reject(new Error('Cache Storage is unavailable'));
+    if (event.data === 'fail-test-cache-async' || event.data === 'fail-test-cache-sync') {
+      caches.open = () => {
+        const failure = new Error('Cache Storage is unavailable');
+        if (event.data === 'fail-test-cache-sync') throw failure;
+        return Promise.reject(failure);
+      };
       event.ports[0].postMessage('ready');
     }
   });
@@ -185,13 +189,15 @@ test('migrates a stored API key and uses a new key only in the current tab', { t
   assert.deepEqual(await loadSettings(), updatedPreferences);
 
   await context.setOffline(false);
-  await page.evaluate(() => new Promise((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = (event) => resolve(event.data);
-    navigator.serviceWorker.controller.postMessage('fail-test-cache', [channel.port2]);
-  }));
-  const online = await page.goto(origin);
-  assert.equal(online.status(), 200);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  assert.equal(await page.getByLabel('API Key', { exact: true }).inputValue(), '');
+  for (const mode of ['fail-test-cache-async', 'fail-test-cache-sync']) {
+    await page.evaluate((message) => new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (event) => resolve(event.data);
+      navigator.serviceWorker.controller.postMessage(message, [channel.port2]);
+    }), mode);
+    const online = await page.goto(origin);
+    assert.equal(online.status(), 200);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    assert.equal(await page.getByLabel('API Key', { exact: true }).inputValue(), '');
+  }
 });

@@ -54,10 +54,14 @@ self.addEventListener('fetch', (event) => {
     try {
       const response = await fetch(request);
       if (response.ok && response.type === 'basic' && !response.redirected && request.url === shellUrl.href) {
-        const copy = response.clone();
-        event.waitUntil(
-          caches.open(CACHE_NAME).then((cache) => cache.put(shellUrl.href, copy)).catch(() => {})
-        );
+        try {
+          const copy = response.clone();
+          event.waitUntil(
+            caches.open(CACHE_NAME).then((cache) => cache.put(shellUrl.href, copy)).catch(() => {})
+          );
+        } catch {
+          // Cache Storage is optional for online loads.
+        }
       }
       return response;
     } catch {
